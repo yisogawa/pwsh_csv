@@ -15,45 +15,10 @@ namespace PwshCsv
         Always
     }
 
-    public enum NewLineType
-    {
-        CR,
-        LF,
-        CRLF
-    }
-
     // ========== Utilities ==========
 
     public static class CsvUtil
     {
-        public static string ResolveNewLine(NewLineType nlt)
-        {
-            switch (nlt)
-            {
-                case NewLineType.CR:
-                    return "\r";
-                case NewLineType.LF:
-                    return "\n";
-                case NewLineType.CRLF:
-                    return "\r\n";
-                default:
-                    return Environment.NewLine;
-            }
-        }
-
-        public static NewLineType GetDefaultNewLineType()
-        {
-            if (Environment.NewLine == "\r\n")
-            {
-                return NewLineType.CRLF;
-            }
-            if (Environment.NewLine == "\n")
-            {
-                return NewLineType.LF;
-            }
-            return NewLineType.CR;
-        }
-
         public static string QuoteField(string value, char delimiter, QuoteFieldsMode mode)
         {
             if (value == null)
@@ -88,6 +53,48 @@ namespace PwshCsv
                     return value;
             }
         }
+
+        // Match any newline sequence (CRLF, LF, CR) at pos.
+        // Returns the length of the matched newline (2 for CRLF, 1 for LF/CR), or 0 if no match.
+        // When atStreamBoundary is true, a bare CR at the very end of the string
+        // returns 0 because the next fragment might supply a LF to form CRLF.
+        public static int MatchAnyNewLine(string bufStr, int pos, bool atStreamBoundary)
+        {
+            if (pos >= bufStr.Length)
+            {
+                return 0;
+            }
+            if (bufStr[pos] == '\r')
+            {
+                if (pos + 1 < bufStr.Length)
+                {
+                    return (bufStr[pos + 1] == '\n') ? 2 : 1;
+                }
+                // CR at end of string: ambiguous during streaming, definite CR at final
+                return atStreamBoundary ? 0 : 1;
+            }
+            if (bufStr[pos] == '\n')
+            {
+                return 1;
+            }
+            return 0;
+        }
+
+        public static void ValidateNoDuplicateHeaders(string[] headers)
+        {
+            Dictionary<string, int> seen = new Dictionary<string, int>();
+            for (int i = 0; i < headers.Length; i++)
+            {
+                if (seen.ContainsKey(headers[i]))
+                {
+                    throw new FormatException(
+                        string.Format(
+                            "Duplicate header name '{0}' at column {1} (first seen at column {2}).",
+                            headers[i], i, seen[headers[i]]));
+                }
+                seen[headers[i]] = i;
+            }
+        }
     }
 
     // ========== Serializer ==========
@@ -97,16 +104,13 @@ namespace PwshCsv
         public bool NoHeader;
         public char Delimiter;
         public QuoteFieldsMode QuoteFields;
-        public string NewLine;
 
         private string[] _headerKeys;
-        private bool _headerEmitted;
 
         public CsvSerializerEngine()
         {
             Delimiter = ',';
             QuoteFields = QuoteFieldsMode.Always;
-            NewLine = Environment.NewLine;
         }
 
         public List<string> ProcessRecord(IDictionary input)
@@ -128,10 +132,9 @@ namespace PwshCsv
                     i++;
                 }
 
-                if (!NoHeader && !_headerEmitted)
+                if (!NoHeader)
                 {
                     result.Add(BuildLine(_headerKeys));
-                    _headerEmitted = true;
                 }
             }
 
@@ -166,7 +169,6 @@ namespace PwshCsv
     public class CsvDeserializerEngine
     {
         public char Delimiter;
-        public string NewLine;
         public string[] ExplicitHeader;
 
         private StringBuilder _buffer;
@@ -178,7 +180,6 @@ namespace PwshCsv
         public CsvDeserializerEngine()
         {
             Delimiter = ',';
-            NewLine = Environment.NewLine;
             _buffer = new StringBuilder();
             _pos = 0;
             _headerResolved = false;
@@ -199,21 +200,21 @@ namespace PwshCsv
             }
             else
             {
-                _buffer.Append(NewLine);
+                _buffer.Append(Environment.NewLine);
                 _buffer.Append(fragment);
             }
 
-            return ConsumeRows();
+            return ConsumeRows(false);
         }
 
         public List<OrderedDictionary> Flush()
         {
-            List<OrderedDictionary> results = ConsumeRows();
+            List<OrderedDictionary> results = ConsumeRows(true);
 
             string remaining = _buffer.ToString(_pos, _buffer.Length - _pos);
             if (remaining.Length > 0)
             {
-                string[] fields = ParseFinalRow(remaining);
+                string[] fields = ParseRow(remaining, 0, true);
                 if (fields != null)
                 {
                     if (!_headerResolved)
@@ -233,14 +234,15 @@ namespace PwshCsv
             return results;
         }
 
-        private List<OrderedDictionary> ConsumeRows()
+        private List<OrderedDictionary> ConsumeRows(bool isFinal)
         {
             List<OrderedDictionary> results = new List<OrderedDictionary>();
+            string bufStr = _buffer.ToString();
 
             while (true)
             {
                 int savedPos = _pos;
-                string[] fields = TryParseRow();
+                string[] fields = ParseRow(bufStr, _pos, false);
                 if (fields == null)
                 {
                     _pos = savedPos;
@@ -271,15 +273,14 @@ namespace PwshCsv
             if (ExplicitHeader != null)
             {
                 _header = ExplicitHeader;
-                _headerResolved = true;
-                return true;
             }
             else
             {
                 _header = fields;
-                _headerResolved = true;
-                return false;
             }
+            CsvUtil.ValidateNoDuplicateHeaders(_header);
+            _headerResolved = true;
+            return ExplicitHeader != null;
         }
 
         private OrderedDictionary BuildDictionary(string[] fields)
@@ -293,22 +294,30 @@ namespace PwshCsv
             return dict;
         }
 
-        private string[] TryParseRow()
+        // Parse one complete logical row from bufStr starting at startPos.
+        // When isFinal is false (streaming), requires a trailing newline to consider a row complete.
+        // When isFinal is true (flush), end-of-string also completes a row.
+        // Returns null if more data is needed.
+        // On success, advances _pos (when !isFinal) past the consumed row.
+        private string[] ParseRow(string bufStr, int startPos, bool isFinal)
         {
             List<string> fields = new List<string>();
-            string bufStr = _buffer.ToString();
             int len = bufStr.Length;
-            int cur = _pos;
+            int cur = startPos;
 
             while (true)
             {
                 if (cur >= len)
                 {
+                    if (isFinal && fields.Count > 0)
+                    {
+                        return fields.ToArray();
+                    }
                     return null;
                 }
 
                 bool needsMore;
-                string field = TryParseField(bufStr, ref cur, out needsMore);
+                string field = ParseField(bufStr, ref cur, isFinal, out needsMore);
                 if (needsMore)
                 {
                     return null;
@@ -317,20 +326,33 @@ namespace PwshCsv
 
                 if (cur >= len)
                 {
+                    if (isFinal)
+                    {
+                        return fields.ToArray();
+                    }
                     return null;
                 }
 
-                int nlLen = MatchAnyNewLine(bufStr, cur);
+                int nlLen = CsvUtil.MatchAnyNewLine(bufStr, cur, !isFinal);
                 if (nlLen > 0)
                 {
                     cur += nlLen;
-                    _pos = cur;
+                    if (!isFinal)
+                    {
+                        _pos = cur;
+                    }
                     return fields.ToArray();
                 }
 
                 if (bufStr[cur] == Delimiter)
                 {
                     cur++;
+                    // Trailing delimiter at end of input in final mode means empty last field
+                    if (isFinal && cur >= len)
+                    {
+                        fields.Add("");
+                        return fields.ToArray();
+                    }
                     continue;
                 }
 
@@ -341,25 +363,25 @@ namespace PwshCsv
             }
         }
 
-        private string TryParseField(string bufStr, ref int cur, out bool needsMore)
+        private string ParseField(string bufStr, ref int cur, bool isFinal, out bool needsMore)
         {
             needsMore = false;
 
             if (cur < bufStr.Length && bufStr[cur] == '"')
             {
-                return ParseQuotedField(bufStr, ref cur, out needsMore);
+                return ParseQuotedField(bufStr, ref cur, isFinal, out needsMore);
             }
             else
             {
-                return ParseUnquotedField(bufStr, ref cur);
+                return ParseUnquotedField(bufStr, ref cur, !isFinal);
             }
         }
 
-        private string ParseQuotedField(string bufStr, ref int cur, out bool needsMore)
+        private string ParseQuotedField(string bufStr, ref int cur, bool isFinal, out bool needsMore)
         {
             needsMore = false;
             int len = bufStr.Length;
-            cur++;
+            cur++; // skip opening quote
             StringBuilder field = new StringBuilder();
 
             while (cur < len)
@@ -370,17 +392,24 @@ namespace PwshCsv
                     cur++;
                     if (cur >= len)
                     {
+                        if (isFinal)
+                        {
+                            return field.ToString();
+                        }
+                        // Might be an escaped quote with more data coming
                         return field.ToString();
                     }
 
                     if (bufStr[cur] == '"')
                     {
+                        // Escaped quote
                         field.Append('"');
                         cur++;
                         continue;
                     }
 
-                    if (bufStr[cur] == Delimiter || MatchAnyNewLine(bufStr, cur) > 0)
+                    // End of quoted field: next must be delimiter, newline, or EOF
+                    if (bufStr[cur] == Delimiter || CsvUtil.MatchAnyNewLine(bufStr, cur, false) > 0)
                     {
                         return field.ToString();
                     }
@@ -397,11 +426,15 @@ namespace PwshCsv
                 }
             }
 
+            if (isFinal)
+            {
+                throw new FormatException("Malformed CSV: unterminated quoted field at end of input.");
+            }
             needsMore = true;
             return null;
         }
 
-        private string ParseUnquotedField(string bufStr, ref int cur)
+        private string ParseUnquotedField(string bufStr, ref int cur, bool atStreamBoundary)
         {
             int len = bufStr.Length;
             int start = cur;
@@ -418,168 +451,7 @@ namespace PwshCsv
                             cur));
                 }
 
-                if (c == Delimiter || MatchAnyNewLine(bufStr, cur) > 0)
-                {
-                    break;
-                }
-
-                cur++;
-            }
-
-            return bufStr.Substring(start, cur - start);
-        }
-
-        // Match any newline sequence (CRLF, LF, CR) at pos.
-        // Returns the length of the matched newline (2 for CRLF, 1 for LF/CR), or 0 if no match.
-        private int MatchAnyNewLine(string bufStr, int pos)
-        {
-            if (pos >= bufStr.Length)
-            {
-                return 0;
-            }
-            if (bufStr[pos] == '\r')
-            {
-                if (pos + 1 < bufStr.Length && bufStr[pos + 1] == '\n')
-                {
-                    return 2; // CRLF
-                }
-                return 1; // CR
-            }
-            if (bufStr[pos] == '\n')
-            {
-                return 1; // LF
-            }
-            return 0;
-        }
-
-        private string[] ParseFinalRow(string content)
-        {
-            if (content.Length == 0)
-            {
-                return null;
-            }
-
-            List<string> fields = new List<string>();
-            int cur = 0;
-            int len = content.Length;
-
-            while (true)
-            {
-                if (cur >= len)
-                {
-                    break;
-                }
-
-                bool needsMore;
-                string field = TryParseFinalField(content, ref cur, out needsMore);
-                if (needsMore)
-                {
-                    throw new FormatException("Malformed CSV: unterminated quoted field at end of input.");
-                }
-                fields.Add(field);
-
-                if (cur >= len)
-                {
-                    break;
-                }
-
-                if (MatchAnyNewLine(content, cur) > 0)
-                {
-                    break;
-                }
-
-                if (content[cur] == Delimiter)
-                {
-                    cur++;
-                    if (cur >= len)
-                    {
-                        fields.Add("");
-                        break;
-                    }
-                    continue;
-                }
-
-                throw new FormatException(
-                    string.Format(
-                        "Malformed CSV at position {0}: unexpected character '{1}' after field value.",
-                        _pos + cur, content[cur]));
-            }
-
-            if (fields.Count == 0)
-            {
-                return null;
-            }
-            return fields.ToArray();
-        }
-
-        private string TryParseFinalField(string bufStr, ref int cur, out bool needsMore)
-        {
-            needsMore = false;
-
-            if (cur < bufStr.Length && bufStr[cur] == '"')
-            {
-                return ParseFinalQuotedField(bufStr, ref cur, out needsMore);
-            }
-            else
-            {
-                return ParseFinalUnquotedField(bufStr, ref cur);
-            }
-        }
-
-        private string ParseFinalQuotedField(string bufStr, ref int cur, out bool needsMore)
-        {
-            needsMore = false;
-            int len = bufStr.Length;
-            cur++;
-            StringBuilder field = new StringBuilder();
-
-            while (cur < len)
-            {
-                char c = bufStr[cur];
-                if (c == '"')
-                {
-                    cur++;
-                    if (cur >= len)
-                    {
-                        return field.ToString();
-                    }
-                    if (bufStr[cur] == '"')
-                    {
-                        field.Append('"');
-                        cur++;
-                        continue;
-                    }
-                    return field.ToString();
-                }
-                else
-                {
-                    field.Append(c);
-                    cur++;
-                }
-            }
-
-            needsMore = true;
-            return null;
-        }
-
-        private string ParseFinalUnquotedField(string bufStr, ref int cur)
-        {
-            int len = bufStr.Length;
-            int start = cur;
-
-            while (cur < len)
-            {
-                char c = bufStr[cur];
-
-                if (c == '"')
-                {
-                    throw new FormatException(
-                        string.Format(
-                            "Malformed CSV at position {0}: unexpected quote in unquoted field.",
-                            _pos + cur));
-                }
-
-                if (c == Delimiter || MatchAnyNewLine(bufStr, cur) > 0)
+                if (c == Delimiter || CsvUtil.MatchAnyNewLine(bufStr, cur, atStreamBoundary) > 0)
                 {
                     break;
                 }

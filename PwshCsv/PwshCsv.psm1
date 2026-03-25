@@ -13,20 +13,13 @@ function Csv-Serialize {
 
         [char]$Delimiter = ',',
 
-        [PwshCsv.QuoteFieldsMode]$QuoteFields = [PwshCsv.QuoteFieldsMode]::Always,
-
-        [PwshCsv.NewLineType]$NewLine
+        [PwshCsv.QuoteFieldsMode]$QuoteFields = [PwshCsv.QuoteFieldsMode]::Always
     )
     begin {
         $engine = New-Object PwshCsv.CsvSerializerEngine
         $engine.NoHeader = $NoHeader.IsPresent
         $engine.Delimiter = $Delimiter
         $engine.QuoteFields = $QuoteFields
-        if ($PSBoundParameters.ContainsKey('NewLine')) {
-            $engine.NewLine = [PwshCsv.CsvUtil]::ResolveNewLine($NewLine)
-        } else {
-            $engine.NewLine = [System.Environment]::NewLine
-        }
     }
     process {
         if ($null -eq $InputObject) { return }
@@ -45,9 +38,7 @@ function Csv-Deserialize {
 
         [string[]]$Header,
 
-        [char]$Delimiter = ',',
-
-        [PwshCsv.NewLineType]$NewLine
+        [char]$Delimiter = ','
     )
     begin {
         $engine = New-Object PwshCsv.CsvDeserializerEngine
@@ -55,16 +46,21 @@ function Csv-Deserialize {
         if ($PSBoundParameters.ContainsKey('Header')) {
             $engine.ExplicitHeader = $Header
         }
-        if ($PSBoundParameters.ContainsKey('NewLine')) {
-            $engine.NewLine = [PwshCsv.CsvUtil]::ResolveNewLine($NewLine)
-        } else {
-            $engine.NewLine = [System.Environment]::NewLine
-        }
     }
     process {
         if ($null -eq $InputObject) { return }
-        foreach ($row in $engine.ProcessRecord($InputObject)) {
-            $row
+        try {
+            foreach ($row in $engine.ProcessRecord($InputObject)) {
+                $row
+            }
+        } catch [System.FormatException] {
+            $er = New-Object System.Management.Automation.ErrorRecord(
+                $_.Exception,
+                'CsvFormatError',
+                [System.Management.Automation.ErrorCategory]::InvalidData,
+                $null
+            )
+            $PSCmdlet.ThrowTerminatingError($er)
         }
     }
     end {

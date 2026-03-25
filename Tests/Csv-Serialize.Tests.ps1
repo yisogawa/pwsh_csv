@@ -105,4 +105,10 @@ Describe 'Csv-Serialize' {
         $result.Count | Should -Be 2
         $result[1] | Should -Be '"3","4"'
     }
+
+    It 'handles non-string values (int, bool)' {
+        $d = [ordered]@{ Num = 42; Flag = $true }
+        $result = @($d | Csv-Serialize -NoHeader)
+        $result[0] | Should -Be '"42","True"'
+    }
 }

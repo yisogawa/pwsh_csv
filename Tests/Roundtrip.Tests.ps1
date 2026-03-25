@@ -22,8 +22,8 @@ Describe 'Roundtrip' {
         $original = @(
             [ordered]@{ A = 'has,comma'; B = 'has "quote"'; C = "has`nnewline" }
         )
-        $csv = @($original | Csv-Serialize -NewLine LF)
-        $restored = @($csv | Csv-Deserialize -NewLine LF)
+        $csv = @($original | Csv-Serialize)
+        $restored = @($csv | Csv-Deserialize)
         $restored.Count | Should -Be 1
         $restored[0]['A'] | Should -Be 'has,comma'
         $restored[0]['B'] | Should -Be 'has "quote"'
@@ -71,5 +71,27 @@ Describe 'Roundtrip' {
         $restored[0]['A'] | Should -Be ''
         $restored[0]['B'] | Should -Be 'x'
         $restored[0]['C'] | Should -Be ''
+    }
+
+    It 'roundtrip with NoHeader and explicit Header' {
+        $original = @(
+            [ordered]@{ Name = 'Alice'; Age = '30' }
+            [ordered]@{ Name = 'Bob'; Age = '25' }
+        )
+        $csv = @($original | Csv-Serialize -NoHeader)
+        $restored = @($csv | Csv-Deserialize -Header @('Name','Age'))
+        $restored.Count | Should -Be 2
+        $restored[0]['Name'] | Should -Be 'Alice'
+        $restored[1]['Age'] | Should -Be '25'
+    }
+
+    It 'roundtrip with non-string values' {
+        $original = @(
+            [ordered]@{ Num = 42; Flag = $true }
+        )
+        $csv = @($original | Csv-Serialize)
+        $restored = @($csv | Csv-Deserialize)
+        $restored[0]['Num'] | Should -Be '42'
+        $restored[0]['Flag'] | Should -Be 'True'
     }
 }
