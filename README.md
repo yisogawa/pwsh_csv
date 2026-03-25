@@ -66,6 +66,17 @@ Converts CSV strings to `OrderedDictionary` objects via pipeline.
 - Duplicate header name detection
 - Automatic recognition of CRLF, LF, and CR line endings
 
+## Known Limitations
+
+- **`QuoteFields Never` can produce malformed CSV.**
+  Values containing delimiters, quotes, or newlines are output as-is without escaping. Use `Never` only when you are certain the data does not contain special characters.
+
+- **Extra fields in data rows are silently dropped.**
+  If a data row contains more fields than the header defines, the extra fields are ignored. Missing fields are padded with empty strings.
+
+- **Newlines in quoted fields during pipeline streaming.**
+  PowerShell splits pipeline strings at line boundaries, losing the original line ending. The module joins fragments with `Environment.NewLine`. If a quoted field contains a newline, the restored value uses `Environment.NewLine` (CRLF on Windows) regardless of the original line ending.
+
 ## Testing
 
 Requires [Pester](https://pester.dev/) v5.

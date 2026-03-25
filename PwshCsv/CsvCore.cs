@@ -196,13 +196,13 @@ namespace PwshCsv
                 string nl = Environment.NewLine;
                 for (int i = 0; i < nl.Length; i++)
                 {
-                    FeedChar(nl[i], false, results);
+                    FeedChar(nl[i], results);
                 }
             }
 
             for (int i = 0; i < fragment.Length; i++)
             {
-                FeedChar(fragment[i], false, results);
+                FeedChar(fragment[i], results);
             }
 
             return results;
@@ -253,7 +253,7 @@ namespace PwshCsv
             return results;
         }
 
-        private void FeedChar(char c, bool isFinalizing, List<OrderedDictionary> results)
+        private void FeedChar(char c, List<OrderedDictionary> results)
         {
             // Handle pending CR: check if this char is LF (forming CRLF)
             if (_pendingCR)
@@ -324,7 +324,6 @@ namespace PwshCsv
             if (c == '"')
             {
                 _state = ParseState.InQuotedField;
-                _field.Clear();
             }
             else if (c == Delimiter)
             {
@@ -346,7 +345,6 @@ namespace PwshCsv
             }
             else
             {
-                _field.Clear();
                 _field.Append(c);
                 _state = ParseState.InUnquotedField;
             }
@@ -472,8 +470,6 @@ namespace PwshCsv
             {
                 results.Add(BuildDictionary(fields));
             }
-
-            _state = ParseState.RowStart;
         }
 
         private OrderedDictionary BuildDictionary(string[] fields)

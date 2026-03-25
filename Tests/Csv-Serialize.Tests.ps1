@@ -111,4 +111,11 @@ Describe 'Csv-Serialize' {
         $result = @($d | Csv-Serialize -NoHeader)
         $result[0] | Should -Be '"42","True"'
     }
+
+    It 'QuoteFields Never outputs raw values including special chars' {
+        $d = [ordered]@{ A = 'has,comma'; B = 'has "quote"' }
+        $result = @($d | Csv-Serialize -NoHeader -QuoteFields Never)
+        # Never mode outputs raw values without escaping (potentially malformed CSV)
+        $result[0] | Should -Be 'has,comma,has "quote"'
+    }
 }

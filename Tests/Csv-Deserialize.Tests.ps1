@@ -82,6 +82,26 @@ Describe 'Csv-Deserialize' {
             $result[0]['A'] | Should -Be 'a,b'
             $result[0]['B'] | Should -Be 'c'
         }
+
+        It 'handles field value consisting entirely of escaped quotes' {
+            $lines = @('A', '""""""')
+            $result = @($lines | Csv-Deserialize)
+            $result[0]['A'] | Should -Be '""'
+        }
+
+        It 'handles empty quoted field' {
+            $lines = @('A,B', '"",x')
+            $result = @($lines | Csv-Deserialize)
+            $result[0]['A'] | Should -Be ''
+            $result[0]['B'] | Should -Be 'x'
+        }
+
+        It 'handles custom delimiter inside quoted field' {
+            $lines = @('A|B', '"x|y"|z')
+            $result = @($lines | Csv-Deserialize -Delimiter '|')
+            $result[0]['A'] | Should -Be 'x|y'
+            $result[0]['B'] | Should -Be 'z'
+        }
     }
 
     Context 'Empty and missing fields' {
@@ -122,6 +142,20 @@ Describe 'Csv-Deserialize' {
             $result.Count | Should -Be 2
             $result[0]['Name'] | Should -Be 'Alice'
             $result[1]['Name'] | Should -Be 'Bob'
+        }
+
+        It 'handles single empty string input' {
+            $result = @(@('') | Csv-Deserialize)
+            $result.Count | Should -Be 0
+        }
+
+        It 'silently drops extra fields beyond header count' {
+            $lines = @('A,B', '1,2,3,4')
+            $result = @($lines | Csv-Deserialize)
+            $result.Count | Should -Be 1
+            $result[0]['A'] | Should -Be '1'
+            $result[0]['B'] | Should -Be '2'
+            $result[0].Keys.Count | Should -Be 2
         }
     }
 
