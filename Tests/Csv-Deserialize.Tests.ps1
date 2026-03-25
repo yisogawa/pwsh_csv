@@ -128,4 +128,43 @@ Describe 'Csv-Deserialize' {
         $result[0]['B'] | Should -Be ''
         $result[0]['C'] | Should -Be ''
     }
+
+    It 'parses single string with LF newlines without explicit -NewLine' {
+        $csv = "Name,Age`nAlice,30"
+        $result = @($csv | Csv-Deserialize)
+        $result.Count | Should -Be 1
+        $result[0]['Name'] | Should -Be 'Alice'
+        $result[0]['Age'] | Should -Be '30'
+    }
+
+    It 'parses single string with CR newlines without explicit -NewLine' {
+        $csv = "Name,Age`rAlice,30"
+        $result = @($csv | Csv-Deserialize)
+        $result.Count | Should -Be 1
+        $result[0]['Name'] | Should -Be 'Alice'
+        $result[0]['Age'] | Should -Be '30'
+    }
+
+    It 'parses single string with CRLF newlines without explicit -NewLine' {
+        $csv = "Name,Age`r`nAlice,30"
+        $result = @($csv | Csv-Deserialize)
+        $result.Count | Should -Be 1
+        $result[0]['Name'] | Should -Be 'Alice'
+        $result[0]['Age'] | Should -Be '30'
+    }
+
+    It 'parses multi-row single string with embedded newlines' {
+        $csv = "A,B`n1,2`n3,4`n5,6"
+        $result = @($csv | Csv-Deserialize)
+        $result.Count | Should -Be 3
+        $result[0]['A'] | Should -Be '1'
+        $result[2]['B'] | Should -Be '6'
+    }
+
+    It 'handles quoted field with newline in single string input' {
+        $csv = "`"Name`",`"Val`"`r`n`"Alice`",`"line1`nline2`""
+        $result = @($csv | Csv-Deserialize)
+        $result.Count | Should -Be 1
+        $result[0]['Val'] | Should -Be "line1`nline2"
+    }
 }

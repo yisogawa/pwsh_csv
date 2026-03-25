@@ -320,9 +320,10 @@ namespace PwshCsv
                     return null;
                 }
 
-                if (MatchNewLine(bufStr, cur))
+                int nlLen = MatchAnyNewLine(bufStr, cur);
+                if (nlLen > 0)
                 {
-                    cur += NewLine.Length;
+                    cur += nlLen;
                     _pos = cur;
                     return fields.ToArray();
                 }
@@ -379,7 +380,7 @@ namespace PwshCsv
                         continue;
                     }
 
-                    if (bufStr[cur] == Delimiter || MatchNewLine(bufStr, cur))
+                    if (bufStr[cur] == Delimiter || MatchAnyNewLine(bufStr, cur) > 0)
                     {
                         return field.ToString();
                     }
@@ -417,7 +418,7 @@ namespace PwshCsv
                             cur));
                 }
 
-                if (c == Delimiter || MatchNewLine(bufStr, cur))
+                if (c == Delimiter || MatchAnyNewLine(bufStr, cur) > 0)
                 {
                     break;
                 }
@@ -428,20 +429,27 @@ namespace PwshCsv
             return bufStr.Substring(start, cur - start);
         }
 
-        private bool MatchNewLine(string bufStr, int pos)
+        // Match any newline sequence (CRLF, LF, CR) at pos.
+        // Returns the length of the matched newline (2 for CRLF, 1 for LF/CR), or 0 if no match.
+        private int MatchAnyNewLine(string bufStr, int pos)
         {
-            if (pos + NewLine.Length > bufStr.Length)
+            if (pos >= bufStr.Length)
             {
-                return false;
+                return 0;
             }
-            for (int i = 0; i < NewLine.Length; i++)
+            if (bufStr[pos] == '\r')
             {
-                if (bufStr[pos + i] != NewLine[i])
+                if (pos + 1 < bufStr.Length && bufStr[pos + 1] == '\n')
                 {
-                    return false;
+                    return 2; // CRLF
                 }
+                return 1; // CR
             }
-            return true;
+            if (bufStr[pos] == '\n')
+            {
+                return 1; // LF
+            }
+            return 0;
         }
 
         private string[] ParseFinalRow(string content)
@@ -475,7 +483,7 @@ namespace PwshCsv
                     break;
                 }
 
-                if (MatchNewLine(content, cur))
+                if (MatchAnyNewLine(content, cur) > 0)
                 {
                     break;
                 }
@@ -571,7 +579,7 @@ namespace PwshCsv
                             _pos + cur));
                 }
 
-                if (c == Delimiter || MatchNewLine(bufStr, cur))
+                if (c == Delimiter || MatchAnyNewLine(bufStr, cur) > 0)
                 {
                     break;
                 }
