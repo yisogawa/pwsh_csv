@@ -140,14 +140,15 @@ namespace PwshCsv
 
     // ========== Deserializer ==========
 
-    // Parser states for the state machine
+    // All parser state is encoded in this enum (no auxiliary flags)
     internal enum ParseState
     {
-        RowStart,        // Expecting the start of a new row
-        FieldStart,      // Expecting the start of a field
-        InUnquotedField, // Inside an unquoted field
-        InQuotedField,   // Inside a quoted field
-        AfterClosingQuote // Saw closing quote, expecting delimiter/newline
+        RowStart,         // Expecting the start of a new row
+        FieldStart,       // Expecting the start of a field (after delimiter)
+        InUnquotedField,  // Inside an unquoted field
+        InQuotedField,    // Inside a quoted field (CR/LF are literal content)
+        AfterClosingQuote, // Saw closing quote, expecting delimiter/newline/quote
+        AfterCR           // CR seen outside quoted field, waiting for possible LF
     }
 
     public class CsvDeserializerEngine
@@ -161,9 +162,12 @@ namespace PwshCsv
         private List<string> _rowFields;    // Fields accumulated for current row
         private string[] _header;
         private bool _headerResolved;
-        private bool _pendingCR;            // CR seen, waiting to see if LF follows
-        private bool _firstFragment;
-        private int _charPos;               // Character position for error messages
+        private bool _firstFragment;        // Suppresses newline injection before first fragment
+        private int _line;                  // 1-based line number for error messages
+        private int _col;                   // 1-based column number for error messages
+
+        // Temporary output buffer, set during ProcessRecord/Flush
+        private List<OrderedDictionary> _results;
 
         public CsvDeserializerEngine()
         {
@@ -172,9 +176,9 @@ namespace PwshCsv
             _field = new StringBuilder();
             _rowFields = new List<string>();
             _headerResolved = false;
-            _pendingCR = false;
             _firstFragment = true;
-            _charPos = 0;
+            _line = 1;
+            _col = 1;
         }
 
         public List<OrderedDictionary> ProcessRecord(string fragment)
@@ -184,7 +188,7 @@ namespace PwshCsv
                 return new List<OrderedDictionary>();
             }
 
-            List<OrderedDictionary> results = new List<OrderedDictionary>();
+            _results = new List<OrderedDictionary>();
 
             // Join fragments with Environment.NewLine (except the first)
             if (_firstFragment)
@@ -196,130 +200,164 @@ namespace PwshCsv
                 string nl = Environment.NewLine;
                 for (int i = 0; i < nl.Length; i++)
                 {
-                    FeedChar(nl[i], results);
+                    FeedChar(nl[i]);
                 }
             }
 
             for (int i = 0; i < fragment.Length; i++)
             {
-                FeedChar(fragment[i], results);
+                FeedChar(fragment[i]);
             }
 
-            return results;
+            List<OrderedDictionary> ret = _results;
+            _results = null;
+            return ret;
         }
 
         public List<OrderedDictionary> Flush()
         {
-            List<OrderedDictionary> results = new List<OrderedDictionary>();
+            _results = new List<OrderedDictionary>();
 
-            // If we have a pending CR, it was a bare CR line ending
-            if (_pendingCR)
+            // AfterCR at end of input means the CR was a line ending
+            if (_state == ParseState.AfterCR)
             {
-                _pendingCR = false;
-                CompleteNewLine(results);
+                CompleteNewLine();
             }
 
-            // Finalize based on current state
             switch (_state)
             {
                 case ParseState.RowStart:
-                    // No partial data, nothing to do
                     break;
 
                 case ParseState.FieldStart:
-                    // We saw a delimiter but no field content yet (trailing delimiter)
                     _rowFields.Add("");
-                    EmitRow(results);
+                    EmitRow();
                     break;
 
                 case ParseState.InUnquotedField:
-                    // Complete the current field and row
-                    _rowFields.Add(_field.ToString());
-                    _field.Clear();
-                    EmitRow(results);
+                case ParseState.AfterClosingQuote:
+                    PushField();
+                    EmitRow();
                     break;
 
                 case ParseState.InQuotedField:
                     throw new FormatException("Malformed CSV: unterminated quoted field at end of input.");
-
-                case ParseState.AfterClosingQuote:
-                    // Field was completed by closing quote, row ends at EOF
-                    _rowFields.Add(_field.ToString());
-                    _field.Clear();
-                    EmitRow(results);
-                    break;
             }
 
-            return results;
+            List<OrderedDictionary> ret = _results;
+            _results = null;
+            return ret;
         }
 
-        private void FeedChar(char c, List<OrderedDictionary> results)
+        private void FeedChar(char c)
         {
-            // Handle pending CR: check if this char is LF (forming CRLF)
-            if (_pendingCR)
-            {
-                _pendingCR = false;
-                if (c == '\n')
-                {
-                    // CRLF: complete the newline
-                    CompleteNewLine(results);
-                    _charPos++;
-                    return;
-                }
-                else
-                {
-                    // Bare CR was a line ending, now process this char normally
-                    CompleteNewLine(results);
-                    // Fall through to process c
-                }
-            }
-
             switch (_state)
             {
+                case ParseState.AfterCR:
+                    CompleteNewLine();
+                    if (c == '\n')
+                    {
+                        // CRLF: newline already completed, consume LF
+                        return;
+                    }
+                    // Bare CR was a line ending, reprocess in new state
+                    FeedChar(c);
+                    return;
+
                 case ParseState.RowStart:
-                    ProcessRowStart(c, results);
+                    if (c == '\r')
+                    {
+                        _state = ParseState.AfterCR;
+                    }
+                    else if (c == '\n')
+                    {
+                        CompleteNewLine();
+                    }
+                    else
+                    {
+                        ProcessFieldStart(c);
+                    }
                     break;
 
                 case ParseState.FieldStart:
-                    ProcessFieldStart(c, results);
+                    ProcessFieldStart(c);
                     break;
 
                 case ParseState.InUnquotedField:
-                    ProcessInUnquotedField(c, results);
+                    if (c == Delimiter)
+                    {
+                        PushField();
+                        _state = ParseState.FieldStart;
+                    }
+                    else if (c == '\r')
+                    {
+                        PushField();
+                        _state = ParseState.AfterCR;
+                    }
+                    else if (c == '\n')
+                    {
+                        PushField();
+                        CompleteNewLine();
+                    }
+                    else if (c == '"')
+                    {
+                        throw new FormatException(
+                            string.Format(
+                                "Malformed CSV at line {0}, column {1}: unexpected quote in unquoted field.",
+                                _line, _col));
+                    }
+                    else
+                    {
+                        _field.Append(c);
+                    }
                     break;
 
                 case ParseState.InQuotedField:
-                    ProcessInQuotedField(c, results);
+                    if (c == '"')
+                    {
+                        _state = ParseState.AfterClosingQuote;
+                    }
+                    else
+                    {
+                        _field.Append(c);
+                    }
                     break;
 
                 case ParseState.AfterClosingQuote:
-                    ProcessAfterClosingQuote(c, results);
+                    if (c == '"')
+                    {
+                        _field.Append('"');
+                        _state = ParseState.InQuotedField;
+                    }
+                    else if (c == Delimiter)
+                    {
+                        PushField();
+                        _state = ParseState.FieldStart;
+                    }
+                    else if (c == '\r')
+                    {
+                        PushField();
+                        _state = ParseState.AfterCR;
+                    }
+                    else if (c == '\n')
+                    {
+                        PushField();
+                        CompleteNewLine();
+                    }
+                    else
+                    {
+                        throw new FormatException(
+                            string.Format(
+                                "Malformed CSV at line {0}, column {1}: unexpected character '{2}' after closing quote.",
+                                _line, _col, c));
+                    }
                     break;
             }
 
-            _charPos++;
+            _col++;
         }
 
-        private void ProcessRowStart(char c, List<OrderedDictionary> results)
-        {
-            // At the start of a row, treat same as field start
-            if (c == '\r')
-            {
-                // Empty row: CR (possible CRLF)
-                _pendingCR = true;
-                return;
-            }
-            if (c == '\n')
-            {
-                // Empty row: LF
-                // Skip empty rows (don't emit phantom rows)
-                return;
-            }
-
-            ProcessFieldStart(c, results);
-        }
-
-        private void ProcessFieldStart(char c, List<OrderedDictionary> results)
+        private void ProcessFieldStart(char c)
         {
             if (c == '"')
             {
@@ -327,21 +365,18 @@ namespace PwshCsv
             }
             else if (c == Delimiter)
             {
-                // Empty field, then another delimiter
                 _rowFields.Add("");
                 _state = ParseState.FieldStart;
             }
             else if (c == '\r')
             {
-                // Empty field at end of row
                 _rowFields.Add("");
-                _pendingCR = true;
+                _state = ParseState.AfterCR;
             }
             else if (c == '\n')
             {
-                // Empty field at end of row
                 _rowFields.Add("");
-                CompleteNewLine(results);
+                CompleteNewLine();
             }
             else
             {
@@ -350,100 +385,26 @@ namespace PwshCsv
             }
         }
 
-        private void ProcessInUnquotedField(char c, List<OrderedDictionary> results)
+        // Push current field to _rowFields and reset the field buffer
+        private void PushField()
         {
-            if (c == Delimiter)
-            {
-                _rowFields.Add(_field.ToString());
-                _field.Clear();
-                _state = ParseState.FieldStart;
-            }
-            else if (c == '\r')
-            {
-                _rowFields.Add(_field.ToString());
-                _field.Clear();
-                _pendingCR = true;
-            }
-            else if (c == '\n')
-            {
-                _rowFields.Add(_field.ToString());
-                _field.Clear();
-                CompleteNewLine(results);
-            }
-            else if (c == '"')
-            {
-                throw new FormatException(
-                    string.Format(
-                        "Malformed CSV at position {0}: unexpected quote in unquoted field.",
-                        _charPos));
-            }
-            else
-            {
-                _field.Append(c);
-            }
+            _rowFields.Add(_field.ToString());
+            _field.Clear();
         }
 
-        private void ProcessInQuotedField(char c, List<OrderedDictionary> results)
-        {
-            if (c == '"')
-            {
-                // Could be closing quote or escaped quote -- need to peek
-                // We transition to AfterClosingQuote to handle this
-                _state = ParseState.AfterClosingQuote;
-            }
-            else
-            {
-                _field.Append(c);
-            }
-        }
-
-        private void ProcessAfterClosingQuote(char c, List<OrderedDictionary> results)
-        {
-            if (c == '"')
-            {
-                // Escaped quote: "" inside quoted field
-                _field.Append('"');
-                _state = ParseState.InQuotedField;
-            }
-            else if (c == Delimiter)
-            {
-                _rowFields.Add(_field.ToString());
-                _field.Clear();
-                _state = ParseState.FieldStart;
-            }
-            else if (c == '\r')
-            {
-                _rowFields.Add(_field.ToString());
-                _field.Clear();
-                _pendingCR = true;
-            }
-            else if (c == '\n')
-            {
-                _rowFields.Add(_field.ToString());
-                _field.Clear();
-                CompleteNewLine(results);
-            }
-            else
-            {
-                throw new FormatException(
-                    string.Format(
-                        "Malformed CSV at position {0}: unexpected character '{1}' after closing quote.",
-                        _charPos, c));
-            }
-        }
-
-        // Called when a complete newline sequence (LF, CR, or CRLF) has been recognized
-        private void CompleteNewLine(List<OrderedDictionary> results)
+        // Called when a complete newline (LF, CR, or CRLF) has been recognized
+        private void CompleteNewLine()
         {
             if (_rowFields.Count > 0)
             {
-                EmitRow(results);
+                EmitRow();
             }
-            // else: skip empty lines (no fields accumulated)
+            _line++;
+            _col = 1;
             _state = ParseState.RowStart;
         }
 
-        private void EmitRow(List<OrderedDictionary> results)
+        private void EmitRow()
         {
             string[] fields = _rowFields.ToArray();
             _rowFields.Clear();
@@ -455,20 +416,18 @@ namespace PwshCsv
                     _header = ExplicitHeader;
                     CsvUtil.ValidateNoDuplicateHeaders(_header);
                     _headerResolved = true;
-                    // fields is a data row
-                    results.Add(BuildDictionary(fields));
+                    _results.Add(BuildDictionary(fields));
                 }
                 else
                 {
                     _header = fields;
                     CsvUtil.ValidateNoDuplicateHeaders(_header);
                     _headerResolved = true;
-                    // fields was consumed as header, not emitted
                 }
             }
             else
             {
-                results.Add(BuildDictionary(fields));
+                _results.Add(BuildDictionary(fields));
             }
         }
 
