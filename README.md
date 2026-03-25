@@ -2,7 +2,7 @@
 
 PowerShell CSV Serializer / Deserializer.
 
-Standard `ConvertTo-Csv` / `ConvertFrom-Csv` cannot distinguish case-sensitive header names. This module provides `Csv-Serialize` and `Csv-Deserialize` as alternatives with full control over quoting and delimiters.
+Standard `ConvertTo-Csv` / `ConvertFrom-Csv` cannot distinguish case-sensitive header names. This module provides `ConvertTo-CsCsv` and `ConvertFrom-CsCsv` as alternatives with full control over quoting and delimiters.
 
 ## Requirements
 
@@ -14,7 +14,7 @@ Standard `ConvertTo-Csv` / `ConvertFrom-Csv` cannot distinguish case-sensitive h
 Import-Module .\PwshCsv\PwshCsv.psd1
 ```
 
-## Csv-Serialize
+## ConvertTo-CsCsv
 
 Converts `IDictionary` objects (e.g. `[ordered]@{}`) to CSV strings via pipeline.
 
@@ -22,7 +22,7 @@ Converts `IDictionary` objects (e.g. `[ordered]@{}`) to CSV strings via pipeline
 @(
     [ordered]@{ Name = 'Alice'; Age = '30' }
     [ordered]@{ Name = 'Bob'; Age = '25' }
-) | Csv-Serialize
+) | ConvertTo-CsCsv
 ```
 
 Output:
@@ -41,12 +41,12 @@ Output:
 | `-Delimiter` | char | `,` | Field delimiter |
 | `-QuoteFields` | enum | `Always` | `Never` / `AsNeeded` / `Always` |
 
-## Csv-Deserialize
+## ConvertFrom-CsCsv
 
 Converts CSV strings to `OrderedDictionary` objects via pipeline.
 
 ```powershell
-@('"Name","Age"', '"Alice","30"', '"Bob","25"') | Csv-Deserialize
+@('"Name","Age"', '"Alice","30"', '"Bob","25"') | ConvertFrom-CsCsv
 ```
 
 ### Parameters

@@ -3,7 +3,7 @@ if (-not ([System.Management.Automation.PSTypeName]'PwshCsv.CsvUtil').Type) {
     Add-Type -TypeDefinition $source -Language CSharp
 }
 
-function Csv-Serialize {
+function ConvertTo-CsCsv {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromPipeline=$true)]
@@ -30,7 +30,7 @@ function Csv-Serialize {
     end {}
 }
 
-function Csv-Deserialize {
+function ConvertFrom-CsCsv {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromPipeline=$true)]
@@ -80,4 +80,4 @@ function Csv-Deserialize {
     }
 }
 
-Export-ModuleMember -Function @('Csv-Serialize', 'Csv-Deserialize')
+Export-ModuleMember -Function @('ConvertTo-CsCsv', 'ConvertFrom-CsCsv')

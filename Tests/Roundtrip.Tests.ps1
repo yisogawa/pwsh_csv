@@ -9,8 +9,8 @@ Describe 'Roundtrip' {
             [ordered]@{ Name = 'Alice'; City = 'New York' }
             [ordered]@{ Name = 'Bob'; City = 'London' }
         )
-        $csv = @($original | Csv-Serialize)
-        $restored = @($csv | Csv-Deserialize)
+        $csv = @($original | ConvertTo-CsCsv)
+        $restored = @($csv | ConvertFrom-CsCsv)
         $restored.Count | Should -Be 2
         $restored[0]['Name'] | Should -Be 'Alice'
         $restored[0]['City'] | Should -Be 'New York'
@@ -22,8 +22,8 @@ Describe 'Roundtrip' {
         $original = @(
             [ordered]@{ A = 'has,comma'; B = 'has "quote"'; C = "has`nnewline" }
         )
-        $csv = @($original | Csv-Serialize)
-        $restored = @($csv | Csv-Deserialize)
+        $csv = @($original | ConvertTo-CsCsv)
+        $restored = @($csv | ConvertFrom-CsCsv)
         $restored.Count | Should -Be 1
         $restored[0]['A'] | Should -Be 'has,comma'
         $restored[0]['B'] | Should -Be 'has "quote"'
@@ -34,8 +34,8 @@ Describe 'Roundtrip' {
         $original = @(
             [ordered]@{ X = 'plain'; Y = 'has,comma' }
         )
-        $csv = @($original | Csv-Serialize -QuoteFields AsNeeded)
-        $restored = @($csv | Csv-Deserialize)
+        $csv = @($original | ConvertTo-CsCsv -QuoteFields AsNeeded)
+        $restored = @($csv | ConvertFrom-CsCsv)
         $restored[0]['X'] | Should -Be 'plain'
         $restored[0]['Y'] | Should -Be 'has,comma'
     }
@@ -44,8 +44,8 @@ Describe 'Roundtrip' {
         $original = @(
             [ordered]@{ camelCase = 'a'; PascalCase = 'b'; UPPER = 'c' }
         )
-        $csv = @($original | Csv-Serialize)
-        $restored = @($csv | Csv-Deserialize)
+        $csv = @($original | ConvertTo-CsCsv)
+        $restored = @($csv | ConvertFrom-CsCsv)
         $keys = @($restored[0].Keys)
         $keys[0] | Should -Be 'camelCase'
         $keys[1] | Should -Be 'PascalCase'
@@ -56,8 +56,8 @@ Describe 'Roundtrip' {
         $original = @(
             [ordered]@{ A = '1'; B = '2' }
         )
-        $csv = @($original | Csv-Serialize -Delimiter "`t")
-        $restored = @($csv | Csv-Deserialize -Delimiter "`t")
+        $csv = @($original | ConvertTo-CsCsv -Delimiter "`t")
+        $restored = @($csv | ConvertFrom-CsCsv -Delimiter "`t")
         $restored[0]['A'] | Should -Be '1'
         $restored[0]['B'] | Should -Be '2'
     }
@@ -66,8 +66,8 @@ Describe 'Roundtrip' {
         $original = @(
             [ordered]@{ A = ''; B = 'x'; C = '' }
         )
-        $csv = @($original | Csv-Serialize)
-        $restored = @($csv | Csv-Deserialize)
+        $csv = @($original | ConvertTo-CsCsv)
+        $restored = @($csv | ConvertFrom-CsCsv)
         $restored[0]['A'] | Should -Be ''
         $restored[0]['B'] | Should -Be 'x'
         $restored[0]['C'] | Should -Be ''
@@ -78,8 +78,8 @@ Describe 'Roundtrip' {
             [ordered]@{ Name = 'Alice'; Age = '30' }
             [ordered]@{ Name = 'Bob'; Age = '25' }
         )
-        $csv = @($original | Csv-Serialize -NoHeader)
-        $restored = @($csv | Csv-Deserialize -Header @('Name','Age'))
+        $csv = @($original | ConvertTo-CsCsv -NoHeader)
+        $restored = @($csv | ConvertFrom-CsCsv -Header @('Name','Age'))
         $restored.Count | Should -Be 2
         $restored[0]['Name'] | Should -Be 'Alice'
         $restored[1]['Age'] | Should -Be '25'
@@ -89,8 +89,8 @@ Describe 'Roundtrip' {
         $original = @(
             [ordered]@{ Num = 42; Flag = $true }
         )
-        $csv = @($original | Csv-Serialize)
-        $restored = @($csv | Csv-Deserialize)
+        $csv = @($original | ConvertTo-CsCsv)
+        $restored = @($csv | ConvertFrom-CsCsv)
         $restored[0]['Num'] | Should -Be '42'
         $restored[0]['Flag'] | Should -Be 'True'
     }
