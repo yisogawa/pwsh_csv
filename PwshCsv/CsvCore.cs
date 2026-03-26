@@ -462,6 +462,11 @@ namespace PwshCsv
         private void ConsumeNewline()
         {
             char c = _iter.Read();
+            if (c != '\r' && c != '\n')
+            {
+                throw new InvalidOperationException(
+                    string.Format("Expected newline but got '{0}' at line {1}, column {2}.", c, _line, _col));
+            }
             if (c == '\r')
             {
                 char next;
@@ -489,7 +494,7 @@ namespace PwshCsv
     // ========== PSCmdlet: ConvertFrom-CsCsv ==========
 
     [Cmdlet(VerbsData.ConvertFrom, "CsCsv")]
-    public class ConvertFromCsCsvCommand : PSCmdlet
+    public class ConvertFromCsCsvCommand : PSCmdlet, IDisposable
     {
         [Parameter(ValueFromPipeline = true)]
         public string InputObject { get; set; }
@@ -504,7 +509,7 @@ namespace PwshCsv
         private BlockingCollection<OrderedDictionary> _outputQueue;
         private Task _parserTask;
         private CancellationTokenSource _cts;
-        private Exception _parserException;
+        private volatile Exception _parserException;
 
         public ConvertFromCsCsvCommand()
         {
@@ -514,6 +519,9 @@ namespace PwshCsv
         protected override void BeginProcessing()
         {
             _cts = new CancellationTokenSource();
+            // Unbounded capacity is intentional: bounded queues risk deadlock
+            // because ProcessRecord adds to _inputQueue then drains _outputQueue,
+            // while the parser reads from _inputQueue and adds to _outputQueue.
             _inputQueue = new BlockingCollection<string>();
             _outputQueue = new BlockingCollection<OrderedDictionary>();
 
@@ -614,6 +622,20 @@ namespace PwshCsv
                     ErrorCategory.InvalidData,
                     null));
             }
+        }
+
+        public void Dispose()
+        {
+            if (_parserTask != null)
+            {
+                _cts.Cancel();
+                try { _inputQueue.CompleteAdding(); }
+                catch (InvalidOperationException) { }
+                _parserTask.Wait();
+            }
+            if (_cts != null) { _cts.Dispose(); }
+            if (_inputQueue != null) { _inputQueue.Dispose(); }
+            if (_outputQueue != null) { _outputQueue.Dispose(); }
         }
     }
 
