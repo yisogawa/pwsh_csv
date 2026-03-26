@@ -5,8 +5,8 @@
     Author            = ''
     Description       = 'CSV Serializer / Deserializer with case-sensitive headers'
     PowerShellVersion = '5.1'
-    FunctionsToExport = @('ConvertTo-CsCsv', 'ConvertFrom-CsCsv')
-    CmdletsToExport   = @()
+    FunctionsToExport = @()
+    CmdletsToExport   = @('ConvertTo-CsCsv', 'ConvertFrom-CsCsv')
     VariablesToExport = @()
     AliasesToExport   = @()
 }
